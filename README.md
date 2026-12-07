@@ -1,147 +1,296 @@
 # HTML PDF Converter
 
-[![Docker Repository on Quay](https://quay.io/repository/ukhomeofficedigital/html-pdf-converter/status "Docker Repository on Quay")](https://quay.io/repository/ukhomeofficedigital/html-pdf-converter)
-[![Build Status](https://drone.digital.homeoffice.gov.uk/api/badges/UKHomeOffice/html-pdf-converter/status.svg)](https://drone.digital.homeoffice.gov.uk/UKHomeOffice/html-pdf-converter)
-[![Build Status](https://travis-ci.org/UKHomeOffice/html-pdf-converter.svg?branch=master)](https://travis-ci.org/UKHomeOffice/html-pdf-converter)
+[![GitHub release](https://img.shields.io/github/v/release/UKHomeOffice/html-pdf-converter)](https://github.com/UKHomeOffice/html-pdf-converter/releases)
 
-#### Uses Chrome Headless to convert HTML to a PDF
+A small HTTP service used by HOF (Home Office Forms) applications to turn HTML into PDF files. It uses [Puppeteer](https://pptr.dev/) and headless Chromium.
 
-Send a HTML or Mustache template and receive a PDF stream as the response.
+You send it an HTML string, or a [Mustache](https://github.com/janl/mustache.js) template with data, in a JSON `POST` request. It sends back the PDF as binary data.
 
-## Install and start
+## Contents
 
-### Node App - Running a local html-pdf-instance in a docker container
+- [How it works](#how-it-works)
+- [Project structure](#project-structure)
+- [API](#api)
+- [Running locally with Docker](#running-locally-with-docker)
+- [Using it from a HOF service](#using-it-from-a-hof-service)
+- [Development](#development)
+- [Configuration](#configuration)
+- [Build, CI and releases](#build-ci-and-releases)
+- [Limitations and things to know](#limitations-and-things-to-know)
+- [Troubleshooting](#troubleshooting)
 
-Navigate to quay.io/ukhomeofficedigital/html-pdf-converter to find latest the tagged version. Docker will pull whichever version you specify.
+## How it works
 
-For example, if the latest tagged version v2.4.3 then this command will need to be run:
+```mermaid
+sequenceDiagram
+    participant C as HOF service
+    box html-pdf-converter
+        participant A as HTTP server<br/>(Express, body-parser, logging)
+        participant V as validate
+        participant R as render (Mustache)
+        participant P as converter (Puppeteer)
+        participant B as Headless Chromium
+    end
+
+    C->>A: POST /convert<br/>{ template, data, noRender, pdfOptions }
+    alt body invalid or larger than BODY_SIZE_LIMIT
+        A-->>C: 500 JSON error
+    end
+    A->>V: req.body
+    alt noRender is true
+        V->>R: skip validation
+    else template missing, not a string, or placeholders missing from data
+        V-->>C: 400 { code, message }
+    else valid
+        V->>R: continue
+    end
+    alt data present and noRender is not set
+        R->>R: Mustache.render(template, data)
+    else
+        R->>R: use template as is
+    end
+    R->>P: html + pdfOptions (defaults: A4, waitUntil load)
+    P->>B: launch new browser
+    P->>B: page.setContent(html)
+    P->>B: page.pdf(options)
+    B-->>P: PDF buffer
+    P->>B: browser.close()
+    P-->>C: 201 PDF bytes (Content-Type: octet-stream)
+    Note over P,C: Errors from Puppeteer/Chromium: 400 if the error has a code, otherwise 500
+```
+
+The sections below describe each part of the diagram.
+
+- **HTTP server** ([index.js](index.js)):
+  - Express parses the JSON body, up to `BODY_SIZE_LIMIT`.
+  - [churchill](https://www.npmjs.com/package/churchill) and [hof-logger](https://www.npmjs.com/package/hof-logger) log every request, including its status, URL, response time and content length.
+- **validate** ([middleware/validate.js](middleware/validate.js)):
+  - `template` must be present and must be a string.
+  - Each `{{placeholder}}` in the template must exist as a **top-level** key in `data`. [lib/missing-data.js](lib/missing-data.js) does this check. If anything is missing, the request fails with a `MissingData` error.
+  - If `noRender` is `true`, validation is skipped.
+- **render** ([middleware/render.js](middleware/render.js)): if `data` is given and `noRender` isn't set, the template is rendered with Mustache. Otherwise the template is used as it is.
+- **converter** and **Headless Chromium** ([models/converter.js](models/converter.js)):
+  - A **new** headless Chromium is started for each request, using the flags `--no-sandbox`, `--disable-setuid-sandbox`, `--disable-dev-shm-usage` and `--ignore-certificate-errors`.
+  - The HTML is loaded with `page.setContent()`, and `page.pdf()` produces the PDF.
+  - The browser is then closed.
+  - Default options are `format: 'A4'` and `waitUntil: 'load'`. Anything in `pdfOptions` is merged on top of these.
+- **Response** ([controllers/convert.js](controllers/convert.js)): the PDF is returned with status `201`.
+- **Errors** ([middleware/error-handler.js](middleware/error-handler.js)): errors are returned as JSON. See [Error responses](#error-responses).
+
+## Project structure
+
+| Path | Purpose |
+| --- | --- |
+| [index.js](index.js) | Express app: logging, JSON body parsing, the `/convert` route and the error handler |
+| [config.js](config.js) | Reads configuration from environment variables (and `.env` if `dotenv` is installed) |
+| [controllers/convert.js](controllers/convert.js) | `POST /convert` route |
+| [middleware/validate.js](middleware/validate.js) | Request validation |
+| [middleware/render.js](middleware/render.js) | Mustache rendering |
+| [middleware/error-handler.js](middleware/error-handler.js) | Turns errors into JSON responses |
+| [models/converter.js](models/converter.js) | Puppeteer/Chromium PDF generation |
+| [lib/](lib) | Helpers: placeholder checking and `ValidationError` |
+| [test/](test) | Mocha unit and integration tests (Puppeteer is stubbed) |
+| [Dockerfile](Dockerfile) | Production image, based on Alpine with the system Chromium |
+| [.drone.yml](.drone.yml) | CI/CD pipeline |
+
+## API
+
+### `POST /convert`
+
+Request headers: `Content-Type: application/json`
+
+Request body:
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `template` | string | yes | An HTML document, or a Mustache template that renders to HTML |
+| `data` | object | no | Values for the Mustache placeholders. If you leave it out, the template is treated as plain HTML. It must then contain no `{{...}}` placeholders, unless `noRender` is set. |
+| `noRender` | boolean | no | Skips validation and Mustache rendering, so `template` is sent to Chromium exactly as it is. Useful if your HTML contains `{{ }}` and has already been rendered by the caller. |
+| `pdfOptions` | object | no | Passed to Puppeteer's [`page.pdf()`](https://pptr.dev/api/puppeteer.pdfoptions). Defaults are `format: 'A4'` and `waitUntil: 'load'`. `waitUntil` is also passed to `page.setContent()`. |
+
+#### Successful response
+
+- Status: `201 Created`
+- Header: `Content-Type: octet-stream`. This is the value the service actually sends; it isn't `application/pdf`.
+- Body: the raw PDF bytes, starting with `%PDF-1.4…`
+
+#### Error responses
+
+| Status | `code` | When |
+| --- | --- | --- |
+| `400` | `NoTemplate` | `template` is missing or empty |
+| `400` | `InvalidTemplate` | `template` is not a string |
+| `400` | `MissingData` | One or more placeholders have no matching key in `data`. Example message: `Data missing: title,name` |
+| `400` | `ChromeConnectionRefused` | Chromium refused the connection (`ECONNREFUSED`) |
+| `400` | *(other)* | Any other error that has a `code` property |
+| `500` | – | Any error without a `code`: Chromium launch failures, invalid `pdfOptions`, malformed JSON (`"type": "entity.parse.failed"`) or a body larger than `BODY_SIZE_LIMIT` (`"type": "entity.too.large"`). The body may be `{}`, so check the service logs. |
+
+Example:
+
+```json
+{ "code": "MissingData", "message": "Data missing: title" }
+```
+
+Other routes return Express's default `404`. There is **no** health-check endpoint.
+
+### Examples
+
+Mustache template with data:
 
 ```bash
-docker pull quay.io/ukhomeofficedigital/html-pdf-converter:v3.1.0 
+curl -H "Content-Type: application/json" \
+     -d '{
+           "template": "<html><head><title>{{title}}</title></head><body><h1>{{header}}</h1><p>{{para}}</p></body></html>",
+           "data": { "title": "My title", "header": "My header", "para": "My content" }
+         }' \
+     -o output.pdf \
+     http://localhost:8082/convert
 ```
-Once completed you can check the image is available locally by running: 
-```bash 
-docker image list
-``` 
-All HOF forms run locally on port 8080 and in some cases port 8081 may also be in use; so the html-pdf-converter should be run on another port. Currently port 8082 is recommended.
+
+Plain HTML with PDF options:
 
 ```bash
-docker run -t -i -p 8082:8080 quay.io/ukhomeofficedigital/html-pdf-converter:**<tag>**
+curl -H "Content-Type: application/json" \
+     -d '{
+           "template": "<html><body style=\"background:#eee\"><p>Hello world</p></body></html>",
+           "pdfOptions": { "printBackground": true, "landscape": true, "margin": { "top": "20mm", "bottom": "20mm" } }
+         }' \
+     -o output.pdf \
+     http://localhost:8082/convert
 ```
 
-Observe following in terminal: 
+Pre-rendered HTML that contains literal `{{ }}`:
 
 ```bash
-2023-09-13T11:18:07.061Z - info: Listening on localhost:8080
+curl -H "Content-Type: application/json" \
+     -d '{ "template": "<p>Use {{name}} as a placeholder</p>", "noRender": true }' \
+     -o output.pdf \
+     http://localhost:8082/convert
 ```
 
-Note: The terminal will say that the application is listening on port 8080, however you can verify which port the html-pdf-converter container is using by running:
+Use `-i` instead of `-o output.pdf` if you want to see the status and headers. `file output.pdf` should report `PDF document`.
+
+## Running locally with Docker
+
+This is the recommended way to run the converter alongside a HOF service on your machine.
+
+1. Find a tag on [quay.io/ukhomeofficedigital/html-pdf-converter](https://quay.io/repository/ukhomeofficedigital/html-pdf-converter?tab=tags). Images are tagged with the git commit SHA, and release tags (for example `3.1.0`) are also published. In deployments, refer to images by digest (`image:tag@sha256:…`) so the image can't change underneath you.
+
+2. Pull the image and start it. HOF apps normally use ports `8080` and `8081`, so map the converter to `8082`:
+
+   ```bash
+   docker pull quay.io/ukhomeofficedigital/html-pdf-converter:<tag>
+   docker run --rm -it -p 8082:8080 quay.io/ukhomeofficedigital/html-pdf-converter:<tag>
+   ```
+
+   > **Apple Silicon (arm64) Macs:** the image is built for `linux/amd64` only. Add `--platform linux/amd64` to `docker pull`, `docker run` and `docker build`.
+
+3. When it's ready, you'll see:
+
+   ```
+   2026-01-01T12:00:00.000Z - info: Listening on localhost:8080
+   ```
+
+   The log line shows the port **inside** the container (`8080`). The `host` value is only used in this message, because the server listens on all interfaces. Run `docker ps` to check the port mapping.
+
+4. Send a test request (see [Examples](#examples)). A successful conversion is logged like this:
+
+   ```
+   info:  status=201, method=POST, url=/convert, id=0T9mOrZT, response_time=392, content_length=39644
+   ```
+
+To build and run the image from source:
 
 ```bash
-docker ps -a
+docker build -t html-pdf-converter .          # add --platform linux/amd64 on Apple Silicon
+docker run --rm -it -p 8082:8080 html-pdf-converter
 ```
 
-The Node app that is using the html to pdf converter will need to be run locally too. The service will need the following env variable:
+## Using it from a HOF service
 
-- `PDF_CONVERTER_URL`: If you are running a local PDF converter this is the url and port it is running on. This URL should be in the format `PDF_CONVERTER_URL=http://localhost:<PORT>/convert`. 
-
-- In this example the PDF_CONVERTER_URL would be `PDF_CONVERTER_URL=http://localhost:8082/convert`
-
-
-Upon a successful html to pdf conversion the response should look something like this:
+HOF services find the converter through the `PDF_CONVERTER_URL` environment variable, which should point at the `/convert` endpoint:
 
 ```bash
-2023-09-12T15:31:30.249Z - info:  status=201, method=POST, url=/convert, response_time=392, content_length=39644
+PDF_CONVERTER_URL=http://localhost:8082/convert
 ```
 
+In deployed environments, this points to the converter's Kubernetes service, for example `http://html-pdf-converter:<port>/convert`. The service usually renders its own HTML (for example a summary page with inlined CSS), POSTs it as `template`, and attaches the returned PDF to an email or uploads it.
 
 ## Development
+
+Prerequisites:
+
+- Node.js (see `engines` in [package.json](package.json))
+- Yarn (the repo uses [yarn.lock](yarn.lock))
 
 ```bash
 git clone git@github.com:UKHomeOffice/html-pdf-converter.git
 cd html-pdf-converter
-npm install
-npm start
+yarn install      # Puppeteer also downloads a matching Chrome into ~/.cache/puppeteer
+yarn start        # node .  → http://localhost:8080
 ```
 
-## Example usage
+Other scripts:
 
-Mustache and Data
-```bash
-curl -H "Content-Type:application/json" \
-     -d '{
-            "template": "'"\
-              <html>\
-                <head>\
-                  <title>{{title}}</title>\
-                </head>\
-                <body>\
-                  <h1>{{header}}</h1>\
-                  <p>{{para}}</p>\
-                </body>\
-              </html>\
-            "'",
-            "data": {
-              "title": "My title",
-              "header": "My header",
-              "para": "My content"
-            }
-         }' \
-     -i localhost:8080/convert
-```
+| Command | Description |
+| --- | --- |
+| `yarn dev` | Runs the app with `nodemon` and loads `.env` via `dotenv` |
+| `yarn unit` | Runs the Mocha tests in `test/` (unit and integration, with Puppeteer stubbed so no browser is needed) |
+| `yarn lint` | Runs ESLint with `eslint-config-hof` |
+| `yarn test` | Runs `unit`, then `lint` (this is what CI runs) |
 
-HTML
-```bash
-curl -H "Content-Type:application/json" \
-     -d '{
-            "template": "'"\
-              <html>\
-                <head>\
-                  <title>My title</title>\
-                </head>\
-                <body>\
-                  <p>Hello world</p>\
-                </body>\
-              </html>\
-            "'"
-         }' \
-     -i localhost:8080/convert
-```
+Use `DEBUG=pdf:*` to turn on detailed debug output from the middleware, for example `DEBUG=pdf:* yarn start`.
 
-Response (example)
-```bash
-%PDF-1.4\n1 0 obj\n<<\n/Title ...
-```
+## Configuration
 
-## PDF Options
+Configuration is read from environment variables in [config.js](config.js). If `dotenv` is installed (dev dependency), a `.env` file is loaded as well.
 
-Chrome can accept a number of options to its PDF render function. These are documented here: [https://github.com/GoogleChrome/puppeteer/blob/master/docs/api.md#pagepdfoptions](https://github.com/GoogleChrome/puppeteer/blob/master/docs/api.md#pagepdfoptions)
+| Variable | Default | Description |
+| --- | --- | --- |
+| `APP_PORT` / `PORT` | `8080` | Port to listen on. `APP_PORT` is used if both are set. |
+| `APP_HOST` | `localhost` | Only used in the startup log message. The server binds to all interfaces. |
+| `LOG_LEVEL` | `info` | hof-logger level (for example `debug`, `info`, `error` or `silent`) |
+| `BODY_SIZE_LIMIT` | `2mb` | Maximum JSON request body size (see [Troubleshooting](#troubleshooting)) |
+| `NODE_ENV` | – | Read into config but not currently used |
+| `DEBUG` | – | Turns on [`debug`](https://www.npmjs.com/package/debug) output, for example `pdf:*` |
+| `PUPPETEER_EXECUTABLE_PATH` | Puppeteer's bundled Chrome | Chromium binary to use. The Docker image sets this to `/usr/bin/chromium-browser`. |
+| `PUPPETEER_SKIP_DOWNLOAD` | – | Set in the Docker image so `yarn install` doesn't download Chrome |
 
-These can be set on a per-request basis by passing a `pdfOptions` object as part of your request body.
+## Build, CI and releases
 
-```json
-{
-  "template":"<h1>Hello World!</h1>",
-  "pdfOptions": {
-    "printBackground": true
-  }
-}
-```
+- **Docker image** ([Dockerfile](Dockerfile)):
+  - Built on `quay.io/ukhomeofficedigital/hof-nodejs`
+  - Installs the Alpine `chromium` package and fonts (`ttf-freefont`, `freetype` and `harfbuzz`).
+  - Removes npm.
+  - Installs production dependencies only.
+  - Runs as the non-root user `999`.
+- **Drone CI** ([.drone.yml](.drone.yml)), on pushes and PRs to `master` and on tags:
+  1. Trivy scan of the base image
+  2. `yarn install`, `yarn run lint` and `yarn test`
+  3. Docker build
+  4. Trivy scan of the final image (approved CVE exceptions go in [cve-exceptions.txt](cve-exceptions.txt))
+  5. Push to Quay, tagged with the commit SHA. Git tags are also pushed under the tag name.
+- **Scheduled security scans**: a `security_scans` cron job rebuilds the image and runs strict Trivy scans. Failures are posted to the `sas-hof-security` Slack channel.
+- **GitHub Actions**: [scan-for-evil-packages.yml](.github/workflows/scan-for-evil-packages.yml) checks dependencies against known malicious packages. It's triggered by HOF Maestro Scanner.
 
-## External Resources
+To release, merge to `master`, then create a git tag on `master`. The image is published to Quay under that tag.
 
-This service cannot resolve external resources such as linked CSS, JavaScript or images.
-If your template includes links to any of these resources, we suggest you use [https://github.com/remy/inliner](https://github.com/remy/inliner). The source for Inliner can be a URL, a file location or an HTML string.
+## Limitations and things to know
 
-## Environment Variables
-
-```bash
-APP_PORT:    Defaults to 8080
-APP_HOST:    Defaults to 'localhost'
-```
+- **External resources:** the HTML is loaded into a blank page, so **relative** URLs (`/css/app.css`, `images/logo.png`) can't be resolved. Inline your CSS in `<style>` tags, and embed images and fonts as `data:` URIs. Absolute URLs might load if the container has network access, but don't rely on this.
+- **Nested data:** placeholder validation only checks the top-level keys of `data`. Dotted placeholders such as `{{person.name}}` fail with `MissingData`, even when `data.person.name` exists. Sections like `{{#items}}…{{/items}}` aren't validated. Either flatten your data, or render the HTML yourself and send it with `noRender: true`.
+- **Performance:** each request starts and stops its own Chromium instance. That's simple and isolated, but it takes noticeable time and memory (often several seconds per PDF on small containers), so size your replicas and timeouts to match.
+- **Security:** Chromium runs with `--no-sandbox` and `--ignore-certificate-errors`. Only send trusted, server-generated HTML, and don't expose this service publicly.
+- **No health endpoint:** for liveness and readiness probes, use a TCP check on the port.
 
 ## Troubleshooting
 
-If you get the following error locally, `html-pdf-converter: Handling error message=Could not find browser revision 756035. Run "npm install" or "yarn install" to download a browser binary.`
-
-Then you may need to manually install puppeteer `npm i puppeteer`
+| Symptom | Fix |
+| --- | --- |
+| `Could not find Chrome (ver. …)` or `Could not find browser revision …` when running locally | Run `yarn install` again, or `npx puppeteer browsers install chrome`. Check that `PUPPETEER_SKIP_DOWNLOAD` isn't set in your shell. |
+| `no match for platform in manifest` when pulling or building | You're on an arm64 machine. Add `--platform linux/amd64`. |
+| `400 MissingData` | Add the listed keys to `data`, flatten nested data, or use `noRender: true` |
+| `500` with an empty `{}` body | Check the service logs, which contain the full error. This is usually a Chromium launch failure or invalid `pdfOptions`. |
+| `500` with `"type": "entity.too.large"` | The request is bigger than `BODY_SIZE_LIMIT`. Increase the limit, or shrink the payload; large inlined images are a common cause. |
+| HOF service can't reach the converter | Check that `PDF_CONVERTER_URL` includes `/convert` and uses the host port (for example `8082`), not the container port |
+| Missing styles or images in the PDF | Inline the assets (see [Limitations](#limitations-and-things-to-know)) |
