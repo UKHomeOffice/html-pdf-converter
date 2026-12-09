@@ -1,9 +1,11 @@
 'use strict';
 
 const puppeteer = require('puppeteer');
+const debug = require('debug')('pdf:models:converter');
+const config = require('../config');
 
 module.exports = class PDFConverterModel {
-  create(html, options) {
+  async create(html, options) {
     const opts = {
       args: [
         '--no-sandbox',
@@ -13,23 +15,30 @@ module.exports = class PDFConverterModel {
       ]
     };
 
-    const optionsWithFormatAndWaitUntil = Object.assign({
-      format: 'A4',
-      waitUntil: 'load'
-    }, options);
+    const { waitUntil = 'load', ...pdfOptions } = options || {};
 
-    return puppeteer.launch(opts)
-      .then(browser => {
-        return browser.newPage()
-          .then(page => {
-            return page.setContent(html, { waitUntil: optionsWithFormatAndWaitUntil.waitUntil })
-              .then(() => page.pdf(optionsWithFormatAndWaitUntil))
-              .then(data => Buffer.from(data, 'base64'));
-          })
-          .then(data => {
-            return browser.close()
-              .then(() => data);
-          });
+    const contentOptions = {
+      waitUntil,
+      timeout: config.renderTimeout
+    };
+
+    const renderOptions = {
+      format: 'A4',
+      ...pdfOptions,
+      timeout: config.renderTimeout
+    };
+
+    const browser = await puppeteer.launch(opts);
+
+    try {
+      const page = await browser.newPage();
+      await page.setContent(html, contentOptions);
+      const data = await page.pdf(renderOptions);
+      return Buffer.from(data, 'base64');
+    } finally {
+      await browser.close().catch(err => {
+        debug('Failed to close browser %o', err);
       });
+    }
   }
 };

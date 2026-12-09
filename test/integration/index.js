@@ -54,7 +54,7 @@ describe('POSTing to /convert', () => {
     it('returns a InvalidTemplate, 400 JSON error', () =>
       supertest(App)
         .post('/convert')
-        .send({template: 1234})
+        .send({ template: 1234 })
         .expect('Content-type', /json/)
         .expect(400, {
           code: 'InvalidTemplate',
@@ -69,7 +69,7 @@ describe('POSTing to /convert', () => {
         .post('/convert')
         .send({
           template: mustacheTemplate,
-          data: {title: 'My title'}
+          data: { title: 'My title' }
         })
         .expect('Content-type', /json/)
         .expect(400, {
@@ -87,7 +87,7 @@ describe('POSTing to /convert', () => {
     it('returns a 400 error', () => {
       return supertest(App)
         .post('/convert')
-        .send({template: template})
+        .send({ template: template })
         .expect('Content-type', /json/)
         .expect(400, {
           code: 'ChromeConnectionRefused',
@@ -101,7 +101,7 @@ describe('POSTing to /convert', () => {
     it('renders the html without calling a mustache render', () => {
       return supertest(App)
         .post('/convert')
-        .send({template: template})
+        .send({ template: template })
         .expect(201)
         .expect('Content-type', /octet-stream/)
         .expect(() => assert(!mustache.render.called));
@@ -110,7 +110,7 @@ describe('POSTing to /convert', () => {
     it('returns a 201 and a PDF', () => {
       return supertest(App)
         .post('/convert')
-        .send({template: template})
+        .send({ template: template })
         .expect(201)
         .expect('Content-type', /octet-stream/)
         .expect(res => assert.equal(res.text, result));
@@ -152,7 +152,10 @@ describe('POSTing to /convert', () => {
         .expect('Content-type', /octet-stream/)
         .expect(() => {
           assert(setContentStub.calledOnce);
-          assert(setContentStub.calledWith(sinon.match.string, { waitUntil: 'networkidle0' }));
+          assert(setContentStub.calledWith(
+            sinon.match.string,
+            sinon.match({ waitUntil: 'networkidle0' })
+          ));
         });
     });
 
@@ -164,7 +167,10 @@ describe('POSTing to /convert', () => {
         .expect('Content-type', /octet-stream/)
         .expect(() => {
           assert(setContentStub.calledOnce);
-          assert(setContentStub.calledWith(sinon.match.string, { waitUntil: 'load' }));
+          assert(setContentStub.calledWith(
+            sinon.match.string,
+            sinon.match({ waitUntil: 'load' })
+          ));
         });
     });
   });

@@ -135,10 +135,11 @@ If your template includes links to any of these resources, we suggest you use [h
 
 ## Environment Variables
 
-```bash
-APP_PORT:    Defaults to 8080
-APP_HOST:    Defaults to 'localhost'
-```
+| Variable | Description | Default |
+| --- | --- | --- |
+| `APP_PORT` | Service port | `8080` |
+| `APP_HOST` | Service host | `localhost` |
+| `RENDER_TIMEOUT` | Timeout for each rendering operation, in milliseconds | `30000` |
 
 ## Troubleshooting
 
