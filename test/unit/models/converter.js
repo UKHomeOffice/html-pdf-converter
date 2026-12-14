@@ -104,4 +104,25 @@ describe('models/converter', () => {
     sinon.assert.calledOnce(browser.close);
   });
 
+  it('closes the browser when PDF generation remains pending', async () => {
+    const clock = sinon.useFakeTimers();
+    page.pdf.returns(sinon.promise());
+
+    const result = new Converter().create('<h1>Test</h1>');
+    const rejection = assert.rejects(result, {
+      name: 'TimeoutError',
+      message: 'PDF rendering timed out after 1500 ms'
+    });
+
+    await clock.tickAsync(0);
+    sinon.assert.calledOnce(page.pdf);
+
+    await clock.tickAsync(1499);
+    sinon.assert.notCalled(browser.close);
+
+    await clock.tickAsync(1);
+    await rejection;
+
+    sinon.assert.calledOnce(browser.close);
+  });
 });
