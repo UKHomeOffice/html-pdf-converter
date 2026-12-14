@@ -80,4 +80,28 @@ describe('models/converter', () => {
 
     assert.strictEqual(page.setContent.firstCall.args[1].waitUntil, 'load');
   });
+
+  it('closes the browser when content injection remains pending', async () => {
+    const clock = sinon.useFakeTimers();
+    page.setContent.returns(sinon.promise());
+
+    const result = new Converter().create('<h1>Test</h1>');
+    const rejection = assert.rejects(result, {
+      name: 'TimeoutError',
+      message: 'Content rendering timed out after 1500 ms'
+    });
+
+    await clock.tickAsync(0);
+    sinon.assert.calledOnce(page.setContent);
+
+    await clock.tickAsync(1499);
+    sinon.assert.notCalled(browser.close);
+
+    await clock.tickAsync(1);
+    await rejection;
+
+    sinon.assert.notCalled(page.pdf);
+    sinon.assert.calledOnce(browser.close);
+  });
+
 });

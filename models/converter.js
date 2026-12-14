@@ -32,7 +32,25 @@ module.exports = class PDFConverterModel {
 
     try {
       const page = await browser.newPage();
-      await page.setContent(html, contentOptions);
+      let timer;
+
+      try {
+        await Promise.race([
+          page.setContent(html, contentOptions),
+          new Promise((resolve, reject) => {
+            timer = setTimeout(() => {
+              const error = new Error(
+                `Content rendering timed out after ${config.renderTimeout} ms`
+              );
+              error.name = 'TimeoutError';
+              reject(error);
+            }, config.renderTimeout);
+          })
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+
       const data = await page.pdf(renderOptions);
       return Buffer.from(data, 'base64');
     } finally {
