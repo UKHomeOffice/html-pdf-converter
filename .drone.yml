@@ -35,6 +35,18 @@ github_app_token_step: &github_app_token_step
     - test -n "$OUTPUT_TOKEN_FILE" || (echo "Missing OUTPUT_TOKEN_FILE." && exit 1)
     - bash bin/generate_github_app_token.sh
 
+clone_repos_step: &clone_repos_step
+  image: alpine/git
+  volumes:
+    - name: dockersock
+      path: /root/.dockersock
+  commands:
+    - test -s "$CLONE_TOKEN_FILE" || (echo "$CLONE_TOKEN_MISSING_MESSAGE" && exit 1)
+    - export GITHUB_TOKEN="$(cat "$CLONE_TOKEN_FILE")"
+    - git clone https://x-access-token:$${GITHUB_TOKEN}@github.com/UKHomeOfficeForms/hof-services-config.git
+    - if [ "${CLONE_REPOS_PRUNE:-false}" = "true" ]; then find hof-services-config/* | grep -v $HOF_CONFIG | grep -v 'infrastructure' | xargs rm -rf; fi
+    - rm -f "$CLONE_TOKEN_FILE"
+
 github_app_token_secrets_ukho: &github_app_token_secrets_ukho
   GITHUB_APP_ID:
     from_secret: hof_ukho_gh_app_id
@@ -63,14 +75,11 @@ steps:
       event: [push, pull_request]
 
   - name: clone_repos
-    image: alpine/git
-    volumes:
-      - name: dockersock
-        path: /root/.dockersock
-    commands:
-      - sh bin/clone_config_repo.sh
+    <<: *clone_repos_step
     environment:
       CLONE_TOKEN_FILE: /root/.dockersock/github_app_token_for_clone.txt
+      CLONE_TOKEN_MISSING_MESSAGE: Missing GitHub App token file for clone step.
+      CLONE_REPOS_PRUNE: "true"
     when:
       branch:
         <<: *include_default_and_feature_branches
