@@ -64,18 +64,19 @@ steps:
 
   - name: clone_repos
     image: alpine/git
-    environment:
-      DRONE_GIT_USERNAME:
-        from_secret: drone_git_username
-      DRONE_GIT_TOKEN:
-        from_secret: drone_git_token
+    volumes:
+      - name: dockersock
+        path: /root/.dockersock
     commands:
-      - git clone https://$${DRONE_GIT_USERNAME}:$${DRONE_GIT_TOKEN}@github.com/UKHomeOfficeForms/hof-services-config.git
+      - sh bin/clone_config_repo.sh
+    environment:
+      CLONE_TOKEN_FILE: /root/.dockersock/github_app_token_for_clone.txt
     when:
       branch:
-        include:
-        - master
-      event: [push, pull_request, tag]
+        <<: *include_default_and_feature_branches
+      event: [push, pull_request]
+    depends_on:
+      - generate_github_app_token_for_clone
 
   # Trivy Security Scannner
   - name: scan-base-image

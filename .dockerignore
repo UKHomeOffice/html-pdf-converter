@@ -4,3 +4,5 @@ README.md
 .travis.yml
 test
 manual-test.js
+**/.git
+.git
