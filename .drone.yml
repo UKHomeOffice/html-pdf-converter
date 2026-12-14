@@ -15,6 +15,12 @@ trigger:
     include:
     - master
 
+include_default_and_feature_branches: &include_default_and_feature_branches
+  include:
+    - master
+    - feature/*
+    - deps/*
+
 github_app_token_step: &github_app_token_step
   pull: if-not-exists
   image: alpine:3.21
