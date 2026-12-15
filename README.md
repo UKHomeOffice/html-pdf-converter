@@ -51,12 +51,12 @@ sequenceDiagram
     end
     R->>P: html + pdfOptions (defaults: A4, waitUntil load)
     P->>B: launch new browser
-    P->>B: page.setContent(html)
-    P->>B: page.pdf(options)
+    P->>B: page.setContent(html, waitUntil)<br/>limited by RENDER_TIMEOUT
+    P->>B: page.pdf(options)<br/>limited by RENDER_TIMEOUT
     B-->>P: PDF buffer
-    P->>B: browser.close()
+    P->>B: browser.close()<br/>always, even after an error or timeout
     P-->>C: 201 PDF bytes (Content-Type: octet-stream)
-    Note over P,C: Errors from Puppeteer/Chromium: 400 if the error has a code, otherwise 500
+    Note over P,C: Errors from Puppeteer/Chromium: 400 if the error has a code, otherwise 500 (including timeouts)
 ```
 
 The sections below describe each part of the diagram.
@@ -72,8 +72,9 @@ The sections below describe each part of the diagram.
 - **converter** and **Headless Chromium** ([models/converter.js](models/converter.js)):
   - A **new** headless Chromium is started for each request, using the flags `--no-sandbox`, `--disable-setuid-sandbox`, `--disable-dev-shm-usage` and `--ignore-certificate-errors`.
   - The HTML is loaded with `page.setContent()`, and `page.pdf()` produces the PDF.
-  - The browser is then closed.
-  - Default options are `format: 'A4'` and `waitUntil: 'load'`. Anything in `pdfOptions` is merged on top of these.
+  - Each of these two steps has its own `RENDER_TIMEOUT` limit (default 30 seconds). If a step takes longer, the request fails with a `TimeoutError`.
+  - The browser is always closed, even when a step fails or times out, so Chromium processes aren't left running.
+  - Default options are `format: 'A4'` and `waitUntil: 'load'`. Anything in `pdfOptions` is merged on top of these, except that `waitUntil` is only used for `page.setContent()`, and `timeout` is always set to `RENDER_TIMEOUT`.
 - **Response** ([controllers/convert.js](controllers/convert.js)): the PDF is returned with status `201`.
 - **Errors** ([middleware/error-handler.js](middleware/error-handler.js)): errors are returned as JSON. See [Error responses](#error-responses).
 
@@ -90,6 +91,7 @@ The sections below describe each part of the diagram.
 | [models/converter.js](models/converter.js) | Puppeteer/Chromium PDF generation |
 | [lib/](lib) | Helpers: placeholder checking and `ValidationError` |
 | [test/](test) | Mocha unit and integration tests (Puppeteer is stubbed) |
+| [bin/generate_github_app_token.sh](bin/generate_github_app_token.sh) | CI helper: creates a short-lived GitHub App installation token, used to clone `hof-services-config` |
 | [Dockerfile](Dockerfile) | Production image, based on Alpine with the system Chromium |
 | [.drone.yml](.drone.yml) | CI/CD pipeline |
 
@@ -106,7 +108,7 @@ Request body:
 | `template` | string | yes | An HTML document, or a Mustache template that renders to HTML |
 | `data` | object | no | Values for the Mustache placeholders. If you leave it out, the template is treated as plain HTML. It must then contain no `{{...}}` placeholders, unless `noRender` is set. |
 | `noRender` | boolean | no | Skips validation and Mustache rendering, so `template` is sent to Chromium exactly as it is. Useful if your HTML contains `{{ }}` and has already been rendered by the caller. |
-| `pdfOptions` | object | no | Passed to Puppeteer's [`page.pdf()`](https://pptr.dev/api/puppeteer.pdfoptions). Defaults are `format: 'A4'` and `waitUntil: 'load'`. `waitUntil` is also passed to `page.setContent()`. |
+| `pdfOptions` | object | no | Passed to Puppeteer's [`page.pdf()`](https://pptr.dev/api/puppeteer.pdfoptions). The default `format` is `'A4'`. Two keys are handled differently: `waitUntil` (default `'load'`) is passed to `page.setContent()` only, not to `page.pdf()`, and any `timeout` you send is ignored and replaced by `RENDER_TIMEOUT`. |
 
 #### Successful response
 
@@ -123,7 +125,8 @@ Request body:
 | `400` | `MissingData` | One or more placeholders have no matching key in `data`. Example message: `Data missing: title,name` |
 | `400` | `ChromeConnectionRefused` | Chromium refused the connection (`ECONNREFUSED`) |
 | `400` | *(other)* | Any other error that has a `code` property |
-| `500` | – | Any error without a `code`: Chromium launch failures, invalid `pdfOptions`, malformed JSON (`"type": "entity.parse.failed"`) or a body larger than `BODY_SIZE_LIMIT` (`"type": "entity.too.large"`). The body may be `{}`, so check the service logs. |
+| `500` | – | Loading the content or generating the PDF took longer than `RENDER_TIMEOUT`. The body is `{ "name": "TimeoutError" }`. |
+| `500` | – | Any other error without a `code`: Chromium launch failures, invalid `pdfOptions`, malformed JSON (`"type": "entity.parse.failed"`) or a body larger than `BODY_SIZE_LIMIT` (`"type": "entity.too.large"`). The body may be `{}`, so check the service logs. |
 
 Example:
 
@@ -255,7 +258,7 @@ Configuration is read from environment variables in [config.js](config.js). If `
 | `DEBUG` | – | Turns on [`debug`](https://www.npmjs.com/package/debug) output, for example `pdf:*` |
 | `PUPPETEER_EXECUTABLE_PATH` | Puppeteer's bundled Chrome | Chromium binary to use. The Docker image sets this to `/usr/bin/chromium-browser`. |
 | `PUPPETEER_SKIP_DOWNLOAD` | – | Set in the Docker image so `yarn install` doesn't download Chrome |
-| `RENDER_TIMEOUT` | `30000` | Timeout for each rendering operation, in milliseconds |
+| `RENDER_TIMEOUT` | `30000` | Time limit in milliseconds, applied **separately** to loading the content (`page.setContent()`) and generating the PDF (`page.pdf()`). A request can therefore take up to about twice this value, plus browser start and close time. `0` or a non-numeric value uses the default. |
 
 ## Build, CI and releases
 
@@ -265,13 +268,17 @@ Configuration is read from environment variables in [config.js](config.js). If `
   - Removes npm.
   - Installs production dependencies only.
   - Runs as the non-root user `999`.
-- **Drone CI** ([.drone.yml](.drone.yml)), on pushes and PRs to `master` and on tags:
-  1. Trivy scan of the base image
-  2. `yarn install`, `yarn run lint` and `yarn test`
-  3. Docker build
-  4. Trivy scan of the final image (approved CVE exceptions go in [cve-exceptions.txt](cve-exceptions.txt))
-  5. Push to Quay, tagged with the commit SHA. Git tags are also pushed under the tag name.
-- **Scheduled security scans**: a `security_scans` cron job rebuilds the image and runs strict Trivy scans. Failures are posted to the `sas-hof-security` Slack channel.
+- **Drone CI** ([.drone.yml](.drone.yml)) runs on pushes and PRs to `master`, and on tags:
+  1. On pushes and PRs (not tags): generate a GitHub App token with [bin/generate_github_app_token.sh](bin/generate_github_app_token.sh), and use it to clone `UKHomeOfficeForms/hof-services-config` (pruned to its `infrastructure` folder). The token file is deleted after the clone. The clone is listed in [.dockerignore](.dockerignore), so it never ends up in the image.
+  2. Trivy scan of the base image
+  3. `yarn install`, `yarn run lint` and `yarn test`
+  4. Docker build
+  5. Trivy scan of the final image (approved CVE exceptions go in [cve-exceptions.txt](cve-exceptions.txt))
+  6. Push to Quay, tagged with the commit SHA. Git tags are also pushed under the tag name.
+
+  The pipeline is also triggered by pushes to `feature/*`, `deps-*` and `deps/*` branches. On those pushes only step 1 runs, because the other steps are limited to `master`. Their code is built and tested through the PR into `master`.
+- **GitHub App secrets**: the token step needs the Drone secrets `HOF_GH_APP_ID`, `HOF_GH_APP_PK` (the private key) and `HOF_GH_APP_INSTALL_ID`. These replace the old `drone_git_username` / `drone_git_token` secrets.
+- **Scheduled security scans**: a `security_scans` cron job generates its own GitHub App token, clones `hof-services-config`, rebuilds the image and runs strict Trivy scans. Failures are posted to the `sas-hof-security` Slack channel.
 - **GitHub Actions**: [scan-for-evil-packages.yml](.github/workflows/scan-for-evil-packages.yml) checks dependencies against known malicious packages. It's triggered by HOF Maestro Scanner.
 
 To release, merge to `master`, then create a git tag on `master`. The image is published to Quay under that tag.
@@ -291,6 +298,7 @@ To release, merge to `master`, then create a git tag on `master`. The image is p
 | `Could not find Chrome (ver. …)` or `Could not find browser revision …` when running locally | Run `yarn install` again, or `npx puppeteer browsers install chrome`. Check that `PUPPETEER_SKIP_DOWNLOAD` isn't set in your shell. |
 | `no match for platform in manifest` when pulling or building | You're on an arm64 machine. Add `--platform linux/amd64`. |
 | `400 MissingData` | Add the listed keys to `data`, flatten nested data, or use `noRender: true` |
+| `500` with `"name": "TimeoutError"` | Loading or rendering took longer than `RENDER_TIMEOUT`. Common causes are very large documents, or `waitUntil: 'networkidle0'` waiting on external resources that never load. Inline your assets, or increase `RENDER_TIMEOUT`. Make sure the calling service's HTTP timeout is longer than about twice `RENDER_TIMEOUT`. |
 | `500` with an empty `{}` body | Check the service logs, which contain the full error. This is usually a Chromium launch failure or invalid `pdfOptions`. |
 | `500` with `"type": "entity.too.large"` | The request is bigger than `BODY_SIZE_LIMIT`. Increase the limit, or shrink the payload; large inlined images are a common cause. |
 | HOF service can't reach the converter | Check that `PDF_CONVERTER_URL` includes `/convert` and uses the host port (for example `8082`), not the container port |
