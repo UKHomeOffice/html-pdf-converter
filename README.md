@@ -255,6 +255,7 @@ Configuration is read from environment variables in [config.js](config.js). If `
 | `DEBUG` | – | Turns on [`debug`](https://www.npmjs.com/package/debug) output, for example `pdf:*` |
 | `PUPPETEER_EXECUTABLE_PATH` | Puppeteer's bundled Chrome | Chromium binary to use. The Docker image sets this to `/usr/bin/chromium-browser`. |
 | `PUPPETEER_SKIP_DOWNLOAD` | – | Set in the Docker image so `yarn install` doesn't download Chrome |
+| `RENDER_TIMEOUT` | `30000` | Timeout for each rendering operation, in milliseconds |
 
 ## Build, CI and releases
 
