@@ -10,20 +10,24 @@ node_image: &node_image
   pull: if-not-exists
   image: quay.io/ukhomeofficedigital/hof-nodejs:24.19.0-alpine3.24@sha256:a70b2f29d55a9aebcf89690e7f64f4889725dab87a3b22663d102ca17c5f888e
 
-trigger:
-  branch:
-    include:
+include_default_branch: &include_default_branch
+  include:
     - master
 
 include_default_and_feature_branches: &include_default_and_feature_branches
   include:
     - master
     - feature/*
+    - deps-*
     - deps/*
+
+trigger:
+  branch:
+    <<: *include_default_and_feature_branches
 
 github_app_token_step: &github_app_token_step
   pull: if-not-exists
-  image: alpine:3.21
+  image: alpine:3.25
   volumes:
     - name: dockersock
       path: /root/.dockersock
@@ -44,16 +48,8 @@ clone_repos_step: &clone_repos_step
     - test -s "$CLONE_TOKEN_FILE" || (echo "$CLONE_TOKEN_MISSING_MESSAGE" && exit 1)
     - export GITHUB_TOKEN="$(cat "$CLONE_TOKEN_FILE")"
     - git clone https://x-access-token:$${GITHUB_TOKEN}@github.com/UKHomeOfficeForms/hof-services-config.git
-    - if [ "${CLONE_REPOS_PRUNE:-false}" = "true" ]; then find hof-services-config/* | grep -v $HOF_CONFIG | grep -v 'infrastructure' | xargs rm -rf; fi
+    - if [ "${CLONE_REPOS_PRUNE:-false}" = "true" ]; then find hof-services-config/* | grep -v 'infrastructure' | xargs rm -rf; fi
     - rm -f "$CLONE_TOKEN_FILE"
-
-github_app_token_secrets_ukho: &github_app_token_secrets_ukho
-  GITHUB_APP_ID:
-    from_secret: hof_ukho_gh_app_id
-  GITHUB_APP_PRIVATE_KEY:
-    from_secret: hof_ukho_gh_app_pk
-  GITHUB_APP_INSTALLATION_ID:
-    from_secret: hof_ukho_gh_app_install_id
 
 github_app_token_secrets_hof: &github_app_token_secrets_hof
   GITHUB_APP_ID:
@@ -222,18 +218,25 @@ steps:
       - scan-final-image
 
   # CRON job steps that runs security scans using Snyk & Anchore
-  - name: cron_clone_repos
-    image: alpine/git
+  - name: cron_generate_github_app_token
+    <<: *github_app_token_step
     environment:
-      DRONE_GIT_USERNAME:
-        from_secret: drone_git_username
-      DRONE_GIT_TOKEN:
-        from_secret: drone_git_token
-    commands:
-      - git clone https://$${DRONE_GIT_USERNAME}:$${DRONE_GIT_TOKEN}@github.com/UKHomeOfficeForms/hof-services-config.git
+      <<: *github_app_token_secrets_hof
+      OUTPUT_TOKEN_FILE: /root/.dockersock/github_app_token_for_cron.txt
     when:
       cron: security_scans
       event: cron
+
+  - name: cron_clone_repos
+    <<: *clone_repos_step
+    environment:
+      CLONE_TOKEN_FILE: /root/.dockersock/github_app_token_for_cron.txt
+      CLONE_TOKEN_MISSING_MESSAGE: Missing GitHub App token file for cron clone step.
+    when:
+      cron: security_scans
+      event: cron
+    depends_on:
+      - cron_generate_github_app_token
 
   - name: cron_build_image
     image: 340268328991.dkr.ecr.eu-west-2.amazonaws.com/acp/dind
