@@ -1,7 +1,5 @@
 'use strict';
 
-const assert = require('assert');
-const sinon = require('sinon');
 const puppeteer = require('puppeteer');
 const config = require('../../../config');
 const Converter = require('../../../models/converter');
@@ -12,26 +10,29 @@ describe('models/converter', () => {
 
   beforeEach(() => {
     page = {
-      setContent: sinon.stub().resolves(),
-      pdf: sinon.stub().resolves(Buffer.from('pdf'))
+      setContent: jest.fn().mockResolvedValue(),
+      pdf: jest.fn().mockResolvedValue(Buffer.from('pdf'))
     };
 
     browser = {
-      newPage: sinon.stub().resolves(page),
-      close: sinon.stub().resolves()
+      newPage: jest.fn().mockResolvedValue(page),
+      close: jest.fn().mockResolvedValue()
     };
 
-    sinon.stub(puppeteer, 'launch').resolves(browser);
-    sinon.stub(config, 'renderTimeout').value(1500);
+    jest.spyOn(puppeteer, 'launch').mockResolvedValue(browser);
+    jest.replaceProperty(config, 'renderTimeout', 1500);
   });
 
-  afterEach(() => sinon.restore());
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
 
   it('closes the browser after success', async () => {
     const result = await new Converter().create('<h1>Test</h1>');
 
-    assert.deepStrictEqual(result, Buffer.from('pdf'));
-    sinon.assert.calledOnce(browser.close);
+    expect(result).toEqual(Buffer.from('pdf'));
+    expect(browser.close).toHaveBeenCalledTimes(1);
   });
 
   [
@@ -48,14 +49,11 @@ describe('models/converter', () => {
       }
 
       const stub = operation === 'newPage' ? browser.newPage : page[operation];
-      stub.rejects(error);
+      stub.mockRejectedValue(error);
 
-      await assert.rejects(
-        new Converter().create('<h1>Test</h1>'),
-        actual => actual === error
-      );
-      sinon.assert.calledOnce(stub);
-      sinon.assert.calledOnce(browser.close);
+      await expect(new Converter().create('<h1>Test</h1>')).rejects.toBe(error);
+      expect(stub).toHaveBeenCalledTimes(1);
+      expect(browser.close).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -65,64 +63,64 @@ describe('models/converter', () => {
       timeout: 0
     });
 
-    assert.deepStrictEqual(page.setContent.firstCall.args[1], {
+    expect(page.setContent.mock.calls[0][1]).toEqual({
       waitUntil: 'networkidle0',
       timeout: 1500
     });
 
-    const pdfOptions = page.pdf.firstCall.args[0];
-    assert.strictEqual(pdfOptions.timeout, 1500);
-    assert.strictEqual(Object.hasOwn(pdfOptions, 'waitUntil'), false);
+    const pdfOptions = page.pdf.mock.calls[0][0];
+    expect(pdfOptions.timeout).toBe(1500);
+    expect(Object.hasOwn(pdfOptions, 'waitUntil')).toBe(false);
   });
 
   it('defaults waitUntil to load', async () => {
     await new Converter().create('<h1>Test</h1>');
 
-    assert.strictEqual(page.setContent.firstCall.args[1].waitUntil, 'load');
+    expect(page.setContent.mock.calls[0][1].waitUntil).toBe('load');
   });
 
   it('closes the browser when content injection remains pending', async () => {
-    const clock = sinon.useFakeTimers();
-    page.setContent.returns(sinon.promise());
+    jest.useFakeTimers();
+    page.setContent.mockReturnValue(new Promise(() => {}));
 
     const result = new Converter().create('<h1>Test</h1>');
-    const rejection = assert.rejects(result, {
+    const rejection = expect(result).rejects.toMatchObject({
       name: 'TimeoutError',
       message: 'Content rendering timed out after 1500 ms'
     });
 
-    await clock.tickAsync(0);
-    sinon.assert.calledOnce(page.setContent);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(page.setContent).toHaveBeenCalledTimes(1);
 
-    await clock.tickAsync(1499);
-    sinon.assert.notCalled(browser.close);
+    await jest.advanceTimersByTimeAsync(1499);
+    expect(browser.close).not.toHaveBeenCalled();
 
-    await clock.tickAsync(1);
+    await jest.advanceTimersByTimeAsync(1);
     await rejection;
 
-    sinon.assert.notCalled(page.pdf);
-    sinon.assert.calledOnce(browser.close);
+    expect(page.pdf).not.toHaveBeenCalled();
+    expect(browser.close).toHaveBeenCalledTimes(1);
   });
 
   it('closes the browser when PDF generation remains pending', async () => {
-    const clock = sinon.useFakeTimers();
-    page.pdf.returns(sinon.promise());
+    jest.useFakeTimers();
+    page.pdf.mockReturnValue(new Promise(() => {}));
 
     const result = new Converter().create('<h1>Test</h1>');
-    const rejection = assert.rejects(result, {
+    const rejection = expect(result).rejects.toMatchObject({
       name: 'TimeoutError',
       message: 'PDF rendering timed out after 1500 ms'
     });
 
-    await clock.tickAsync(0);
-    sinon.assert.calledOnce(page.pdf);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(page.pdf).toHaveBeenCalledTimes(1);
 
-    await clock.tickAsync(1499);
-    sinon.assert.notCalled(browser.close);
+    await jest.advanceTimersByTimeAsync(1499);
+    expect(browser.close).not.toHaveBeenCalled();
 
-    await clock.tickAsync(1);
+    await jest.advanceTimersByTimeAsync(1);
     await rejection;
 
-    sinon.assert.calledOnce(browser.close);
+    expect(browser.close).toHaveBeenCalledTimes(1);
   });
 });

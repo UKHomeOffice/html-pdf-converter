@@ -1,6 +1,5 @@
 'use strict';
 
-const assert = require('assert');
 const path = require('path');
 const fs = require('fs');
 const missingData = require('../../../lib/missing-data');
@@ -16,7 +15,7 @@ describe('lib/missing-data', () => {
     });
 
     it('returns an empty array', () => {
-      assert.deepEqual(missing, []);
+      expect(missing).toEqual([]);
     });
   });
 
@@ -30,7 +29,7 @@ describe('lib/missing-data', () => {
     });
 
     it('returns an empty array', () => {
-      assert.deepEqual(missing, []);
+      expect(missing).toEqual([]);
     });
   });
 
@@ -43,7 +42,7 @@ describe('lib/missing-data', () => {
     });
 
     it('returns an array of placeholder items not present in the data', () => {
-      assert.deepEqual(missing, ['title', 'header', 'para']);
+      expect(missing).toEqual(['title', 'header', 'para']);
     });
   });
 
@@ -57,7 +56,7 @@ describe('lib/missing-data', () => {
     });
 
     it('returns an array of placeholder items not present in the data', () => {
-      assert.deepEqual(missing, ['header']);
+      expect(missing).toEqual(['header']);
     });
   });
 });

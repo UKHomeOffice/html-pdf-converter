@@ -90,7 +90,7 @@ The sections below describe each part of the diagram.
 | [middleware/error-handler.js](middleware/error-handler.js) | Turns errors into JSON responses |
 | [models/converter.js](models/converter.js) | Puppeteer/Chromium PDF generation |
 | [lib/](lib) | Helpers: placeholder checking and `ValidationError` |
-| [test/](test) | Mocha unit and integration tests (Puppeteer is stubbed) |
+| [test/](test) | Jest unit and integration tests (Puppeteer is mocked) |
 | [bin/generate_github_app_token.sh](bin/generate_github_app_token.sh) | CI helper: creates a short-lived GitHub App installation token, used to clone `hof-services-config` |
 | [Dockerfile](Dockerfile) | Production image, based on Alpine with the system Chromium |
 | [.drone.yml](.drone.yml) | CI/CD pipeline |
@@ -238,7 +238,7 @@ Other scripts:
 | Command | Description |
 | --- | --- |
 | `yarn dev` | Runs the app with `nodemon` and loads `.env` via `dotenv` |
-| `yarn unit` | Runs the Mocha tests in `test/` (unit and integration, with Puppeteer stubbed so no browser is needed) |
+| `yarn unit` | Runs the Jest tests in `test/` (unit and integration, with Puppeteer mocked so no browser is needed) |
 | `yarn lint` | Runs ESLint with `eslint-config-hof` |
 | `yarn test` | Runs `unit`, then `lint` (this is what CI runs) |
 
