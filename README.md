@@ -97,6 +97,16 @@ The sections below describe each part of the diagram.
 
 ## API
 
+### `GET /healthz`
+
+Returns `200 OK` while the process is running. 
+This can be used as a Kubernetes liveness probe.
+
+### `GET /readyz`
+
+Returns `200 OK` if Chromium can be launched and a page can be opened in it.
+Returns `503 Service Unavailable` if Chromium throws an error while attempting to launch, or when a shutdown is in progress. 
+
 ### `POST /convert`
 
 Request headers: `Content-Type: application/json`
@@ -134,7 +144,7 @@ Example:
 { "code": "MissingData", "message": "Data missing: title" }
 ```
 
-Other routes return Express's default `404`. There is **no** health-check endpoint.
+Other routes return Express's default `404`.
 
 ### Examples
 
@@ -259,6 +269,7 @@ Configuration is read from environment variables in [config.js](config.js). If `
 | `PUPPETEER_EXECUTABLE_PATH` | Puppeteer's bundled Chrome | Chromium binary to use. The Docker image sets this to `/usr/bin/chromium-browser`. |
 | `PUPPETEER_SKIP_DOWNLOAD` | – | Set in the Docker image so `yarn install` doesn't download Chrome |
 | `RENDER_TIMEOUT` | `30000` | Time limit in milliseconds, applied **separately** to loading the content (`page.setContent()`) and generating the PDF (`page.pdf()`). A request can therefore take up to about twice this value, plus browser start and close time. `0` or a non-numeric value uses the default. |
+| `SHUTDOWN_GRACE_PERIOD` | `30000` | Maximum time in milliseconds to finish remaining Chromium operations after SIGTERM. Must be a positive integer. On expiry the process exits with an error and remaining Chromium processes are terminated. |
 
 ## Build, CI and releases
 
@@ -289,7 +300,6 @@ To release, merge to `master`, then create a git tag on `master`. The image is p
 - **Nested data:** placeholder validation only checks the top-level keys of `data`. Dotted placeholders such as `{{person.name}}` fail with `MissingData`, even when `data.person.name` exists. Sections like `{{#items}}…{{/items}}` aren't validated. Either flatten your data, or render the HTML yourself and send it with `noRender: true`.
 - **Performance:** each request starts and stops its own Chromium instance. That's simple and isolated, but it takes noticeable time and memory (often several seconds per PDF on small containers), so size your replicas and timeouts to match.
 - **Security:** Chromium runs with `--no-sandbox` and `--ignore-certificate-errors`. Only send trusted, server-generated HTML, and don't expose this service publicly.
-- **No health endpoint:** for liveness and readiness probes, use a TCP check on the port.
 
 ## Troubleshooting
 
