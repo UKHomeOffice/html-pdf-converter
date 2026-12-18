@@ -15,7 +15,7 @@ app.locals.shuttingDown = false;
 
 app.use(churchill(logger));
 
-app.get('/healthz', (req, res) => res.sendStatus(200));
+app.get('/healthz', (req, res) => res.sendStatus(app.locals.shuttingDown ? 503 : 200));
 app.get('/readyz', async (req, res) => {
   try {
     await converter.checkReady();

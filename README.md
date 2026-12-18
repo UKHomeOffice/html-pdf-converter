@@ -11,6 +11,7 @@ You send it an HTML string, or a [Mustache](https://github.com/janl/mustache.js)
 - [How it works](#how-it-works)
 - [Project structure](#project-structure)
 - [API](#api)
+- [Health checks and shutdown](#health-checks-and-shutdown)
 - [Running locally with Docker](#running-locally-with-docker)
 - [Using it from a HOF service](#using-it-from-a-hof-service)
 - [Development](#development)
@@ -64,6 +65,7 @@ The sections below describe each part of the diagram.
 - **HTTP server** ([index.js](index.js)):
   - Express parses the JSON body, up to `BODY_SIZE_LIMIT`.
   - [churchill](https://www.npmjs.com/package/churchill) and [hof-logger](https://www.npmjs.com/package/hof-logger) log every request, including its status, URL, response time and content length.
+  - Health endpoints report liveness and Chromium readiness. On SIGTERM, the server stops accepting connections and waits for pending active work to finish - or timeout if the queue of pending work takes too long to complete.
 - **validate** ([middleware/validate.js](middleware/validate.js)):
   - `template` must be present and must be a string.
   - Each `{{placeholder}}` in the template must exist as a **top-level** key in `data`. [lib/missing-data.js](lib/missing-data.js) does this check. If anything is missing, the request fails with a `MissingData` error.
@@ -73,7 +75,7 @@ The sections below describe each part of the diagram.
   - A **new** headless Chromium is started for each request, using the flags `--no-sandbox`, `--disable-setuid-sandbox`, `--disable-dev-shm-usage` and `--ignore-certificate-errors`.
   - The HTML is loaded with `page.setContent()`, and `page.pdf()` produces the PDF.
   - Each of these two steps has its own `RENDER_TIMEOUT` limit (default 30 seconds). If a step takes longer, the request fails with a `TimeoutError`.
-  - The browser is always closed, even when a step fails or times out, so Chromium processes aren't left running.
+  - Once launched, browser closure is attempted even when a step fails or times out.
   - Default options are `format: 'A4'` and `waitUntil: 'load'`. Anything in `pdfOptions` is merged on top of these, except that `waitUntil` is only used for `page.setContent()`, and `timeout` is always set to `RENDER_TIMEOUT`.
 - **Response** ([controllers/convert.js](controllers/convert.js)): the PDF is returned with status `201`.
 - **Errors** ([middleware/error-handler.js](middleware/error-handler.js)): errors are returned as JSON. See [Error responses](#error-responses).
@@ -82,7 +84,7 @@ The sections below describe each part of the diagram.
 
 | Path | Purpose |
 | --- | --- |
-| [index.js](index.js) | Express app: logging, JSON body parsing, the `/convert` route and the error handler |
+| [index.js](index.js) | Express app: health endpoints, graceful shutdown, logging, JSON body parsing, the `/convert` route and the error handler |
 | [config.js](config.js) | Reads configuration from environment variables (and `.env` if `dotenv` is installed) |
 | [controllers/convert.js](controllers/convert.js) | `POST /convert` route |
 | [middleware/validate.js](middleware/validate.js) | Request validation |
@@ -99,13 +101,11 @@ The sections below describe each part of the diagram.
 
 ### `GET /healthz`
 
-Returns `200 OK` while the process is running. 
-This can be used as a Kubernetes liveness probe.
+Returns `200 OK` whenever the server responds to it. This can be used as a Kubernetes liveness probe; it does not check Chromium.
 
 ### `GET /readyz`
 
-Returns `200 OK` if Chromium can be launched and a page can be opened in it.
-Returns `503 Service Unavailable` if Chromium throws an error while attempting to launch, or when a shutdown is in progress. 
+Each request launches Chromium, opens a page and closes the browser. It returns `200 OK` if the check completes successfully, or `503 Service Unavailable` if launching Chromium, opening the page, or closing the browser fails, or if shutdown is in progress. The check runs even if shutdown in progress.
 
 ### `POST /convert`
 
@@ -135,6 +135,7 @@ Request body:
 | `400` | `MissingData` | One or more placeholders have no matching key in `data`. Example message: `Data missing: title,name` |
 | `400` | `ChromeConnectionRefused` | Chromium refused the connection (`ECONNREFUSED`) |
 | `400` | *(other)* | Any other error that has a `code` property |
+| `503` | – | Shutdown is in progress |
 | `500` | – | Loading the content or generating the PDF took longer than `RENDER_TIMEOUT`. The body is `{ "name": "TimeoutError" }`. |
 | `500` | – | Any other error without a `code`: Chromium launch failures, invalid `pdfOptions`, malformed JSON (`"type": "entity.parse.failed"`) or a body larger than `BODY_SIZE_LIMIT` (`"type": "entity.too.large"`). The body may be `{}`, so check the service logs. |
 
@@ -144,7 +145,7 @@ Example:
 { "code": "MissingData", "message": "Data missing: title" }
 ```
 
-Other routes return Express's default `404`.
+Other routes normally return Express's default `404`, or `503` during shutdown if the request reaches the server.
 
 ### Examples
 
@@ -182,6 +183,14 @@ curl -H "Content-Type: application/json" \
 ```
 
 Use `-i` instead of `-o output.pdf` if you want to see the status and headers. `file output.pdf` should report `PDF document`.
+
+## Health checks and shutdown
+
+Use `/healthz` for liveness (response with 200 to indicate service is running) and `/readyz` for readiness (launches a separate Chromium instance on every check).
+
+On `SIGTERM`, the service marks itself as shutting down and all new conversion requests are rejected while active requests made previous to shutdown are finalized. Requests made during shutdown receive `503` responses.
+
+The service waits for active conversion tasks started before shutdown to complete before shutdown. It exits with code `0` when shutdown completes, or code `1` if closing the server fails or `SHUTDOWN_GRACE_PERIOD` expires.
 
 ## Running locally with Docker
 
@@ -269,7 +278,7 @@ Configuration is read from environment variables in [config.js](config.js). If `
 | `PUPPETEER_EXECUTABLE_PATH` | Puppeteer's bundled Chrome | Chromium binary to use. The Docker image sets this to `/usr/bin/chromium-browser`. |
 | `PUPPETEER_SKIP_DOWNLOAD` | – | Set in the Docker image so `yarn install` doesn't download Chrome |
 | `RENDER_TIMEOUT` | `30000` | Time limit in milliseconds, applied **separately** to loading the content (`page.setContent()`) and generating the PDF (`page.pdf()`). A request can therefore take up to about twice this value, plus browser start and close time. `0` or a non-numeric value uses the default. |
-| `SHUTDOWN_GRACE_PERIOD` | `30000` | Maximum time in milliseconds to finish remaining Chromium operations after SIGTERM. Must be a positive integer. On expiry the process exits with an error and remaining Chromium processes are terminated. |
+| `SHUTDOWN_GRACE_PERIOD` | `30000` | Time in milliseconds allowed after SIGTERM for server closure and tracked Chromium operations to complete. Use a positive integer. `0` or a non-numeric value uses the default. On expiry the process exits with code `1`. |
 
 ## Build, CI and releases
 
@@ -298,7 +307,7 @@ To release, merge to `master`, then create a git tag on `master`. The image is p
 
 - **External resources:** the HTML is loaded into a blank page, so **relative** URLs (`/css/app.css`, `images/logo.png`) can't be resolved. Inline your CSS in `<style>` tags, and embed images and fonts as `data:` URIs. Absolute URLs might load if the container has network access, but don't rely on this.
 - **Nested data:** placeholder validation only checks the top-level keys of `data`. Dotted placeholders such as `{{person.name}}` fail with `MissingData`, even when `data.person.name` exists. Sections like `{{#items}}…{{/items}}` aren't validated. Either flatten your data, or render the HTML yourself and send it with `noRender: true`.
-- **Performance:** each request starts and stops its own Chromium instance. That's simple and isolated, but it takes noticeable time and memory (often several seconds per PDF on small containers), so size your replicas and timeouts to match.
+- **Performance:** each conversion and readiness check starts and stops its own Chromium instance. That's simple and isolated, but it takes noticeable time and memory (often several seconds per PDF on small containers), so size your replicas, probe frequency and timeouts to match.
 - **Security:** Chromium runs with `--no-sandbox` and `--ignore-certificate-errors`. Only send trusted, server-generated HTML, and don't expose this service publicly.
 
 ## Troubleshooting
@@ -311,5 +320,6 @@ To release, merge to `master`, then create a git tag on `master`. The image is p
 | `500` with `"name": "TimeoutError"` | Loading or rendering took longer than `RENDER_TIMEOUT`. Common causes are very large documents, or `waitUntil: 'networkidle0'` waiting on external resources that never load. Inline your assets, or increase `RENDER_TIMEOUT`. Make sure the calling service's HTTP timeout is longer than about twice `RENDER_TIMEOUT`. |
 | `500` with an empty `{}` body | Check the service logs, which contain the full error. This is usually a Chromium launch failure or invalid `pdfOptions`. |
 | `500` with `"type": "entity.too.large"` | The request is bigger than `BODY_SIZE_LIMIT`. Increase the limit, or shrink the payload; large inlined images are a common cause. |
+| `/readyz` returns `503` | Check the logs for a Chromium launch, page creation or browser close failure, or check whether the service is shutting down. |
 | HOF service can't reach the converter | Check that `PDF_CONVERTER_URL` includes `/convert` and uses the host port (for example `8082`), not the container port |
 | Missing styles or images in the PDF | Inline the assets (see [Limitations](#limitations-and-things-to-know)) |
