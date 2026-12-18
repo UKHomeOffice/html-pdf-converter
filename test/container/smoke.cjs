@@ -7,6 +7,8 @@ const net = require('node:net');
 const url = 'http://127.0.0.1:8080/convert';
 const template = fs.readFileSync('/tmp/template.html', 'utf8');
 const mustacheTemplate = fs.readFileSync('/tmp/mustache.html', 'utf8');
+const cslSummary = fs.readFileSync('/tmp/csl-summary-applicant.html', 'utf8');
+const lmrSummary = fs.readFileSync('/tmp/lmr-summary.html', 'utf8');
 
 async function waitForServer() {
   const deadline = Date.now() + 30000;
@@ -56,6 +58,8 @@ async function main() {
     data: { title: 'Example title', header: 'Example header', para: 'Example content' }
   });
   await checkPdf('noRender', { template: mustacheTemplate, noRender: true });
+  await checkPdf('CSL applicant summary', { template: cslSummary, noRender: true });
+  await checkPdf('LMR summary', { template: lmrSummary, noRender: true });
 }
 
 main().catch(error => {
