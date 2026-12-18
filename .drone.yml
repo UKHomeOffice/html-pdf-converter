@@ -157,6 +157,22 @@ steps:
       - setup
       - test
 
+  - name: test-container
+    image: 340268328991.dkr.ecr.eu-west-2.amazonaws.com/acp/dind
+    commands:
+      - /usr/local/bin/wait
+      - sh bin/test-container.sh $${IMAGE_REPO}:$${DRONE_COMMIT_SHA}
+    volumes:
+      - name: dockersock
+        path: /var/run
+    when:
+      branch:
+        include:
+        - master
+      event: [ push, pull_request, tag ]
+    depends_on:
+      - docker_build
+
   # Trivy Security Scannner
   - name: scan-final-image
     pull: always
@@ -199,6 +215,7 @@ steps:
       event: [ push, pull_request]
     depends_on:
       - scan-final-image
+      - test-container
 
 # Automatically push Docker image to Quay when a Git tag is created on the master branch, Users should reference the image using the format: image_repo_url:tag@digestsha for immutability and traceability.
   - name: push_tag_to_quay
@@ -216,6 +233,7 @@ steps:
       event: [tag]
     depends_on:
       - scan-final-image
+      - test-container
 
   # CRON job steps that runs security scans using Snyk & Anchore
   - name: cron_generate_github_app_token

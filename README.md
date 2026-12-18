@@ -273,8 +273,8 @@ Configuration is read from environment variables in [config.js](config.js). If `
   2. Trivy scan of the base image
   3. `yarn install`, `yarn run lint` and `yarn test`
   4. Docker build
-  5. Trivy scan of the final image (approved CVE exceptions go in [cve-exceptions.txt](cve-exceptions.txt))
-  6. Push to Quay, tagged with the commit SHA. Git tags are also pushed under the tag name.
+  5. Test the built image with real Chromium using the HTML and Mustache fixtures, and scan it with Trivy (approved CVE exceptions go in [cve-exceptions.txt](cve-exceptions.txt))
+  6. Push to Quay, tagged with the commit SHA, only after the container test and scan complete. Git tags are also pushed under the tag name.
 
   The pipeline is also triggered by pushes to `feature/*`, `deps-*` and `deps/*` branches. On those pushes only step 1 runs, because the other steps are limited to `master`. Their code is built and tested through the PR into `master`.
 - **GitHub App secrets**: the token step needs the Drone secrets `HOF_GH_APP_ID`, `HOF_GH_APP_PK` (the private key) and `HOF_GH_APP_INSTALL_ID`. These replace the old `drone_git_username` / `drone_git_token` secrets.
@@ -282,6 +282,12 @@ Configuration is read from environment variables in [config.js](config.js). If `
 - **GitHub Actions**: [scan-for-evil-packages.yml](.github/workflows/scan-for-evil-packages.yml) checks dependencies against known malicious packages. It's triggered by HOF Maestro Scanner.
 
 To release, merge to `master`, then create a git tag on `master`. The image is published to Quay under that tag.
+
+To run the container test locally after building the image:
+
+```bash
+sh bin/test-container.sh html-pdf-converter
+```
 
 ## Limitations and things to know
 
