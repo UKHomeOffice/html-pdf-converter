@@ -4,6 +4,17 @@ const validate = require('../../../middleware/validate');
 const ValidationError = require('../../../lib/validation-error');
 
 describe('middleware/validate', () => {
+  it('skips validation when noRender is set', () => {
+    const req = { body: { noRender: true }, log: jest.fn() };
+    const next = jest.fn();
+
+    validate(req, {}, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(next).toHaveBeenCalledWith();
+    expect(req.log).not.toHaveBeenCalled();
+  });
+
   describe('called with no template', () => {
     const req = {
       log: jest.fn(),

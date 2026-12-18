@@ -35,6 +35,31 @@ describe('models/converter', () => {
     expect(browser.close).toHaveBeenCalledTimes(1);
   });
 
+  it('returns the PDF when closing the browser fails', async () => {
+    browser.close.mockRejectedValue(new Error('close failed'));
+
+    await expect(new Converter().create('<h1>Test</h1>')).resolves.toEqual(Buffer.from('pdf'));
+    expect(browser.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a rendering error when closing the browser also fails', async () => {
+    const error = new Error('render failed');
+    page.pdf.mockRejectedValue(error);
+    browser.close.mockRejectedValue(new Error('close failed'));
+
+    await expect(new Converter().create('<h1>Test</h1>')).rejects.toBe(error);
+    expect(browser.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('propagates browser launch failures', async () => {
+    const error = new Error('launch failed');
+    puppeteer.launch.mockRejectedValue(error);
+
+    await expect(new Converter().create('<h1>Test</h1>')).rejects.toBe(error);
+    expect(browser.newPage).not.toHaveBeenCalled();
+    expect(browser.close).not.toHaveBeenCalled();
+  });
+
   [
     { operation: 'newPage', message: 'newPage failed' },
     { operation: 'setContent', message: 'setContent failed' },
