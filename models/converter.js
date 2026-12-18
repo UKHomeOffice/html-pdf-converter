@@ -55,11 +55,12 @@ module.exports = class PDFConverterModel {
 
   static async checkReady() {
     return addToProcessBacklog(async () => {
-      const browser = await puppeteer.launch(launchOpts);
+      let browser;
       try {
+        browser = await puppeteer.launch(launchOpts);
         await browser.newPage();
       } finally {
-        await browser.close();
+        await browser?.close();
       }
     });
   }

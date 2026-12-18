@@ -11,7 +11,7 @@ const controller = require('./controllers/convert');
 const errorHandler = require('./middleware/error-handler');
 const converter = require('./models/converter');
 
-let shuttingDown = false;
+app.locals.shuttingDown = false;
 
 app.use(churchill(logger));
 
@@ -19,7 +19,7 @@ app.get('/healthz', (req, res) => res.sendStatus(200));
 app.get('/readyz', async (req, res) => {
   try {
     await converter.checkReady();
-    res.sendStatus(shuttingDown ? 503 : 200);
+    res.sendStatus(app.locals.shuttingDown ? 503 : 200);
   } catch (error) {
     logger.error('Chromium readiness check failed', error);
     res.sendStatus(503);
@@ -27,7 +27,7 @@ app.get('/readyz', async (req, res) => {
 });
 
 app.use((req, res, next) => {
-  if (shuttingDown) {
+  if (app.locals.shuttingDown) {
     return res.sendStatus(503);
   }
   return next();
@@ -43,7 +43,7 @@ const server = app.listen(config.port, () => {
 });
 
 process.once('SIGTERM', () => {
-  shuttingDown = true;
+  app.locals.shuttingDown = true;
   logger.info('SIGTERM received, shutting down');
 
   const timer = setTimeout(() => {
