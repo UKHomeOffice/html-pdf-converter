@@ -16,13 +16,26 @@
   "scripts": {
     "start": "node .",
     "dev": "nodemon -r dotenv/config",
-    "unit": "LOG_LEVEL=silent jest --runInBand",
+    "unit": "LOG_LEVEL=silent jest --runInBand --coverage && nyc check-coverage --temp-dir coverage --lines 90 --branches 90",
     "lint": "eslint . --config ./node_modules/eslint-config-hof/default.js",
     "test": "yarn run unit && yarn run lint"
   },
   "jest": {
     "testMatch": [
       "**/test/**/*.js"
+    ],
+    "collectCoverageFrom": [
+      "index.js",
+      "config.js",
+      "controllers/**/*.js",
+      "lib/**/*.js",
+      "middleware/**/*.js",
+      "models/**/*.js"
+    ],
+    "coverageReporters": [
+      "text",
+      "json",
+      "lcov"
     ]
   },
   "dependencies": {
@@ -42,6 +55,7 @@
     "eslint-config-hof": "^1.3.4",
     "jest": "^30.2.0",
     "nodemon": "^3.1.14",
+    "nyc": "^18.0.0",
     "supertest": "^7.2.2"
   },
   "resolutions": {
