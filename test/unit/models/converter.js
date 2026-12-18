@@ -12,7 +12,7 @@ describe('models/converter', () => {
 
   beforeEach(() => {
     sinon.restore();
-    
+
     page = {
       setContent: sinon.stub().resolves(),
       pdf: sinon.stub().resolves(Buffer.from('pdf'))
@@ -185,7 +185,7 @@ describe('models/converter', () => {
     });
 
     it('should not throw error if the browser launches successfully', async () => {
-      let testBrowser = {
+      const testBrowser = {
         newPage: sinon.stub().resolves(true),
         close: sinon.stub().resolves()
       };
@@ -211,7 +211,7 @@ describe('models/converter', () => {
       }
     });
     it('should throw an error if the browser fails to create new page', async () => {
-      let testBrowser = {
+      const testBrowser = {
         newPage: sinon.stub().rejects(new Error('New page failed')),
         close: sinon.stub().resolves()
       };

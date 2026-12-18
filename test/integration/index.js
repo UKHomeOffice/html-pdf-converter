@@ -200,7 +200,7 @@ describe('Index.js Setup', () => {
         .expect(503);
     });
     it('returns 503 when launching Chromium fails', async () => {
-      sinon.stub(puppeteer, 'launch').rejects(new Error('Chromium unavailable'))
+      sinon.stub(puppeteer, 'launch').rejects(new Error('Chromium unavailable'));
 
       await supertest(App)
         .get('/readyz')
