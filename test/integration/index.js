@@ -1,7 +1,5 @@
 'use strict';
 
-const sinon = require('sinon');
-const assert = require('assert');
 const supertest = require('supertest');
 const puppeteer = require('puppeteer');
 const mustache = require('mustache');
@@ -20,23 +18,20 @@ describe('POSTing to /convert', () => {
   let setContentStub;
 
   beforeEach(() => {
-    pdfStub = sinon.stub().resolves(result);
-    setContentStub = sinon.stub().resolves();
+    pdfStub = jest.fn().mockResolvedValue(result);
+    setContentStub = jest.fn().mockResolvedValue();
     const clientStub = {
-      close: sinon.stub().resolves(),
-      newPage: sinon.stub().resolves({
+      close: jest.fn().mockResolvedValue(),
+      newPage: jest.fn().mockResolvedValue({
         setContent: setContentStub,
         pdf: pdfStub
       })
     };
-    sinon.stub(puppeteer, 'launch').resolves(clientStub);
-    sinon.spy(mustache, 'render');
+    jest.spyOn(puppeteer, 'launch').mockResolvedValue(clientStub);
+    jest.spyOn(mustache, 'render');
   });
 
-  afterEach(() => {
-    puppeteer.launch.restore();
-    mustache.render.restore();
-  });
+  afterEach(() => jest.restoreAllMocks());
 
   describe('without a template', () => {
     it('returns a NoTemplate, 400 JSON error', () =>
@@ -81,7 +76,7 @@ describe('POSTing to /convert', () => {
 
   describe('if the client can\'t connect to chrome', () => {
     beforeEach(() => {
-      puppeteer.launch.rejects({ code: 'ECONNREFUSED' });
+      puppeteer.launch.mockRejectedValue({ code: 'ECONNREFUSED' });
     });
 
     it('returns a 400 error', () => {
@@ -93,7 +88,7 @@ describe('POSTing to /convert', () => {
           code: 'ChromeConnectionRefused',
           message: 'Ensure Chrome Headless is running'
         })
-        .expect(res => assert.ok(res.error instanceof Error));
+        .expect(res => expect(res.error).toBeInstanceOf(Error));
     });
   });
 
@@ -104,7 +99,7 @@ describe('POSTing to /convert', () => {
         .send({ template: template })
         .expect(201)
         .expect('Content-type', /octet-stream/)
-        .expect(() => assert(!mustache.render.called));
+        .expect(() => expect(mustache.render).not.toHaveBeenCalled());
     });
 
     it('returns a 201 and a PDF', () => {
@@ -113,7 +108,7 @@ describe('POSTing to /convert', () => {
         .send({ template: template })
         .expect(201)
         .expect('Content-type', /octet-stream/)
-        .expect(res => assert.equal(res.text, result));
+        .expect(res => expect(res.text).toBe(result.toString()));
     });
 
     it('can render a mustache template with a complete data set', () => {
@@ -129,7 +124,7 @@ describe('POSTing to /convert', () => {
         })
         .expect(201)
         .expect('Content-type', /octet-stream/)
-        .expect(res => assert.equal(res.text, result));
+        .expect(res => expect(res.text).toBe(result.toString()));
     });
 
     it('passes pdf render options to pdf method if defined', () => {
@@ -139,8 +134,10 @@ describe('POSTing to /convert', () => {
         .expect(201)
         .expect('Content-type', /octet-stream/)
         .expect(() => {
-          assert(pdfStub.calledOnce);
-          assert(pdfStub.calledWith(sinon.match({ format: 'A4', printBackgrounds: true })));
+          expect(pdfStub).toHaveBeenCalledTimes(1);
+          expect(pdfStub).toHaveBeenCalledWith(
+            expect.objectContaining({ format: 'A4', printBackgrounds: true })
+          );
         });
     });
 
@@ -151,11 +148,11 @@ describe('POSTing to /convert', () => {
         .expect(201)
         .expect('Content-type', /octet-stream/)
         .expect(() => {
-          assert(setContentStub.calledOnce);
-          assert(setContentStub.calledWith(
-            sinon.match.string,
-            sinon.match({ waitUntil: 'networkidle0' })
-          ));
+          expect(setContentStub).toHaveBeenCalledTimes(1);
+          expect(setContentStub).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.objectContaining({ waitUntil: 'networkidle0' })
+          );
         });
     });
 
@@ -166,11 +163,11 @@ describe('POSTing to /convert', () => {
         .expect(201)
         .expect('Content-type', /octet-stream/)
         .expect(() => {
-          assert(setContentStub.calledOnce);
-          assert(setContentStub.calledWith(
-            sinon.match.string,
-            sinon.match({ waitUntil: 'load' })
-          ));
+          expect(setContentStub).toHaveBeenCalledTimes(1);
+          expect(setContentStub).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.objectContaining({ waitUntil: 'load' })
+          );
         });
     });
   });

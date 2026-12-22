@@ -90,7 +90,7 @@ The sections below describe each part of the diagram.
 | [middleware/error-handler.js](middleware/error-handler.js) | Turns errors into JSON responses |
 | [models/converter.js](models/converter.js) | Puppeteer/Chromium PDF generation |
 | [lib/](lib) | Helpers: placeholder checking and `ValidationError` |
-| [test/](test) | Mocha unit and integration tests (Puppeteer is stubbed) |
+| [test/](test) | Jest unit and integration tests (Puppeteer is mocked) |
 | [bin/generate_github_app_token.sh](bin/generate_github_app_token.sh) | CI helper: creates a short-lived GitHub App installation token, used to clone `hof-services-config` |
 | [Dockerfile](Dockerfile) | Production image, based on Alpine with the system Chromium |
 | [.drone.yml](.drone.yml) | CI/CD pipeline |
@@ -238,7 +238,7 @@ Other scripts:
 | Command | Description |
 | --- | --- |
 | `yarn dev` | Runs the app with `nodemon` and loads `.env` via `dotenv` |
-| `yarn unit` | Runs the Mocha tests in `test/` (unit and integration, with Puppeteer stubbed so no browser is needed) |
+| `yarn unit` | Runs the Jest tests in `test/` (unit and integration, with Puppeteer mocked so no browser is needed) and fails if line or branch  coverage drops below 90%. The coverage report is written to `coverage/` |
 | `yarn lint` | Runs ESLint with `eslint-config-hof` |
 | `yarn test` | Runs `unit`, then `lint` (this is what CI runs) |
 
@@ -271,10 +271,10 @@ Configuration is read from environment variables in [config.js](config.js). If `
 - **Drone CI** ([.drone.yml](.drone.yml)) runs on pushes and PRs to `master`, and on tags:
   1. On pushes and PRs (not tags): generate a GitHub App token with [bin/generate_github_app_token.sh](bin/generate_github_app_token.sh), and use it to clone `UKHomeOfficeForms/hof-services-config` (pruned to its `infrastructure` folder). The token file is deleted after the clone. The clone is listed in [.dockerignore](.dockerignore), so it never ends up in the image.
   2. Trivy scan of the base image
-  3. `yarn install`, `yarn run lint` and `yarn test`
+  3. `yarn install`, `yarn run lint` and `yarn unit`
   4. Docker build
-  5. Trivy scan of the final image (approved CVE exceptions go in [cve-exceptions.txt](cve-exceptions.txt))
-  6. Push to Quay, tagged with the commit SHA. Git tags are also pushed under the tag name.
+  5. Test the built image with real Chromium using the HTML and Mustache fixtures, and scan it with Trivy (approved CVE exceptions go in [cve-exceptions.txt](cve-exceptions.txt))
+  6. Push to Quay, tagged with the commit SHA, only after the container test and scan complete. Git tags are also pushed under the tag name.
 
   The pipeline is also triggered by pushes to `feature/*`, `deps-*` and `deps/*` branches. On those pushes only step 1 runs, because the other steps are limited to `master`. Their code is built and tested through the PR into `master`.
 - **GitHub App secrets**: the token step needs the Drone secrets `HOF_GH_APP_ID`, `HOF_GH_APP_PK` (the private key) and `HOF_GH_APP_INSTALL_ID`. These replace the old `drone_git_username` / `drone_git_token` secrets.
@@ -282,6 +282,12 @@ Configuration is read from environment variables in [config.js](config.js). If `
 - **GitHub Actions**: [scan-for-evil-packages.yml](.github/workflows/scan-for-evil-packages.yml) checks dependencies against known malicious packages. It's triggered by HOF Maestro Scanner.
 
 To release, merge to `master`, then create a git tag on `master`. The image is published to Quay under that tag.
+
+To run the container test locally after building the image:
+
+```bash
+sh bin/test-container.sh html-pdf-converter
+```
 
 ## Limitations and things to know
 
