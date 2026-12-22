@@ -18,7 +18,6 @@ app.use('/convert', controller);
 app.use(errorHandler);
 if (require.main === module) {
   app.listen(config.port, () => {
-    // eslint-disable-next-line no-console
     logger.info(`Listening on ${config.host}:${config.port}`);
   });
 }

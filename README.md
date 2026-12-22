@@ -238,7 +238,7 @@ Other scripts:
 | Command | Description |
 | --- | --- |
 | `yarn dev` | Runs the app with `nodemon` and loads `.env` via `dotenv` |
-| `yarn unit` | Runs the Jest tests in `test/` (unit and integration, with Puppeteer mocked so no browser is needed) |
+| `yarn unit` | Runs the Jest tests in `test/` (unit and integration, with Puppeteer mocked so no browser is needed) and fails if line or branch  coverage drops below 90%. The coverage report is written to `coverage/` |
 | `yarn lint` | Runs ESLint with `eslint-config-hof` |
 | `yarn test` | Runs `unit`, then `lint` (this is what CI runs) |
 
@@ -271,7 +271,7 @@ Configuration is read from environment variables in [config.js](config.js). If `
 - **Drone CI** ([.drone.yml](.drone.yml)) runs on pushes and PRs to `master`, and on tags:
   1. On pushes and PRs (not tags): generate a GitHub App token with [bin/generate_github_app_token.sh](bin/generate_github_app_token.sh), and use it to clone `UKHomeOfficeForms/hof-services-config` (pruned to its `infrastructure` folder). The token file is deleted after the clone. The clone is listed in [.dockerignore](.dockerignore), so it never ends up in the image.
   2. Trivy scan of the base image
-  3. `yarn install`, `yarn run lint` and `yarn test`
+  3. `yarn install`, `yarn run lint` and `yarn unit`
   4. Docker build
   5. Test the built image with real Chromium using the HTML and Mustache fixtures, and scan it with Trivy (approved CVE exceptions go in [cve-exceptions.txt](cve-exceptions.txt))
   6. Push to Quay, tagged with the commit SHA, only after the container test and scan complete. Git tags are also pushed under the tag name.
